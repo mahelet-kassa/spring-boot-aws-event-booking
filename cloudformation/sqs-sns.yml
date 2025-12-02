@@ -1,0 +1,119 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: 'SQS Queue and SNS Topic for Event Booking System'
+
+Parameters:
+  Environment:
+    Type: String
+    Default: production
+    AllowedValues: [development, staging, production]
+  
+  NotificationEmail:
+    Type: String
+    Description: Email address for SNS notifications
+    Default: admin@example.com
+
+Resources:
+  # SQS Queue for booking processing
+  BookingQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub '${Environment}-booking-queue'
+      VisibilityTimeoutSeconds: 30
+      MessageRetentionPeriod: 345600  # 4 days
+      ReceiveMessageWaitTimeSeconds: 20  # Long polling
+      Tags:
+        - Key: Name
+          Value: !Sub '${Environment}-booking-queue'
+        - Key: Environment
+          Value: !Ref Environment
+
+  # Dead Letter Queue for failed messages
+  BookingDLQ:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub '${Environment}-booking-dlq'
+      MessageRetentionPeriod: 1209600  # 14 days
+      Tags:
+        - Key: Name
+          Value: !Sub '${Environment}-booking-dlq'
+        - Key: Environment
+          Value: !Ref Environment
+
+  # Redrive policy for DLQ
+  BookingQueueRedrivePolicy:
+    Type: AWS::SQS::QueuePolicy
+    Properties:
+      Queues:
+        - !Ref BookingQueue
+      PolicyDocument:
+        Statement:
+          - Effect: Allow
+            Principal: '*'
+            Action: sqs:SendMessage
+            Resource: !GetAtt BookingQueue.Arn
+            Condition:
+              StringEquals:
+                'aws:SourceQueue': !GetAtt BookingDLQ.Arn
+
+  # SNS Topic for notifications
+  NotificationTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: !Sub '${Environment}-booking-notifications'
+      DisplayName: Event Booking Notifications
+      Tags:
+        - Key: Name
+          Value: !Sub '${Environment}-booking-notifications'
+        - Key: Environment
+          Value: !Ref Environment
+
+  # Email subscription to SNS topic
+  EmailSubscription:
+    Type: AWS::SNS::Subscription
+    Properties:
+      TopicArn: !Ref NotificationTopic
+      Protocol: email
+      Endpoint: !Ref NotificationEmail
+
+  # CloudWatch Alarm for queue depth
+  QueueDepthAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${Environment}-booking-queue-depth'
+      AlarmDescription: Alert when booking queue has too many messages
+      MetricName: ApproximateNumberOfMessagesVisible
+      Namespace: AWS/SQS
+      Statistic: Average
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 100
+      ComparisonOperator: GreaterThanThreshold
+      Dimensions:
+        - Name: QueueName
+          Value: !GetAtt BookingQueue.QueueName
+
+Outputs:
+  BookingQueueUrl:
+    Description: SQS Queue URL
+    Value: !Ref BookingQueue
+    Export:
+      Name: !Sub '${Environment}-booking-queue-url'
+
+  BookingQueueArn:
+    Description: SQS Queue ARN
+    Value: !GetAtt BookingQueue.Arn
+    Export:
+      Name: !Sub '${Environment}-booking-queue-arn'
+
+  BookingDLQUrl:
+    Description: Dead Letter Queue URL
+    Value: !Ref BookingDLQ
+    Export:
+      Name: !Sub '${Environment}-booking-dlq-url'
+
+  NotificationTopicArn:
+    Description: SNS Topic ARN
+    Value: !Ref NotificationTopic
+    Export:
+      Name: !Sub '${Environment}-notification-topic-arn'
+

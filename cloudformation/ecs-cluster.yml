@@ -1,0 +1,68 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: 'ECS Cluster for Event Booking System'
+
+Parameters:
+  Environment:
+    Type: String
+    Default: production
+    AllowedValues: [development, staging, production]
+
+Resources:
+  ECSCluster:
+    Type: AWS::ECS::Cluster
+    Properties:
+      ClusterName: !Sub '${Environment}-event-booking-cluster'
+      CapacityProviders:
+        - FARGATE
+        - FARGATE_SPOT
+      DefaultCapacityProviderStrategy:
+        - CapacityProvider: FARGATE
+          Weight: 1
+      ClusterSettings:
+        - Name: containerInsights
+          Value: enabled
+      Tags:
+        - Key: Name
+          Value: !Sub '${Environment}-event-booking-cluster'
+        - Key: Environment
+          Value: !Ref Environment
+
+  # CloudWatch Log Group for Event Service
+  EventServiceLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/ecs/${Environment}/event-service'
+      RetentionInDays: 30
+      Tags:
+        - Key: Name
+          Value: !Sub '${Environment}-event-service-logs'
+
+  # CloudWatch Log Group for Booking Processor
+  BookingProcessorLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/ecs/${Environment}/booking-processor'
+      RetentionInDays: 30
+      Tags:
+        - Key: Name
+          Value: !Sub '${Environment}-booking-processor-logs'
+
+Outputs:
+  ECSClusterName:
+    Description: ECS Cluster Name
+    Value: !Ref ECSCluster
+    Export:
+      Name: !Sub '${Environment}-ecs-cluster-name'
+
+  EventServiceLogGroupName:
+    Description: Event Service Log Group Name
+    Value: !Ref EventServiceLogGroup
+    Export:
+      Name: !Sub '${Environment}-event-service-log-group'
+
+  BookingProcessorLogGroupName:
+    Description: Booking Processor Log Group Name
+    Value: !Ref BookingProcessorLogGroup
+    Export:
+      Name: !Sub '${Environment}-booking-processor-log-group'
+

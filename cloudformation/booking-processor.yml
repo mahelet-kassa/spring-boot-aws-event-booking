@@ -1,0 +1,146 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: 'ECS Service for Booking Processor'
+
+Parameters:
+  Environment:
+    Type: String
+    Default: production
+    AllowedValues: [development, staging, production]
+  
+  ECSClusterName:
+    Type: String
+    Description: ECS Cluster Name
+  
+  ECSTaskExecutionRoleArn:
+    Type: String
+    Description: ECS Task Execution Role ARN
+  
+  BookingProcessorTaskRoleArn:
+    Type: String
+    Description: Booking Processor Task Role ARN
+  
+  BookingProcessorLogGroupName:
+    Type: String
+    Description: Booking Processor Log Group Name
+  
+  DBEndpoint:
+    Type: String
+    Description: RDS Database Endpoint
+  
+  DBName:
+    Type: String
+    Description: Database Name
+  
+  DBUsername:
+    Type: String
+    Description: Database Username
+  
+  DBPassword:
+    Type: String
+    NoEcho: true
+    Description: Database Password
+  
+  BookingQueueUrl:
+    Type: String
+    Description: SQS Queue URL
+  
+  NotificationTopicArn:
+    Type: String
+    Description: SNS Topic ARN
+  
+  ECSSecurityGroupId:
+    Type: AWS::EC2::SecurityGroup::Id
+    Description: ECS Security Group ID
+  
+  PrivateSubnet1Id:
+    Type: AWS::EC2::Subnet::Id
+    Description: Private Subnet 1 ID
+  
+  PrivateSubnet2Id:
+    Type: AWS::EC2::Subnet::Id
+    Description: Private Subnet 2 ID
+  
+  ImageUri:
+    Type: String
+    Default: ''
+    Description: ECR Image URI for Booking Processor
+
+Resources:
+  BookingProcessorTaskDefinition:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Family: !Sub '${Environment}-booking-processor'
+      NetworkMode: awsvpc
+      RequiresCompatibilities:
+        - FARGATE
+      Cpu: '256'
+      Memory: '512'
+      ExecutionRoleArn: !Ref ECSTaskExecutionRoleArn
+      TaskRoleArn: !Ref BookingProcessorTaskRoleArn
+      ContainerDefinitions:
+        - Name: booking-processor
+          Image: !If
+            - HasImageUri
+            - !Ref ImageUri
+            - 'nginx:latest'  # Placeholder
+          Essential: true
+          Environment:
+            - Name: SPRING_DATASOURCE_URL
+              Value: !Sub 'jdbc:postgresql://${DBEndpoint}:5432/${DBName}'
+            - Name: SPRING_DATASOURCE_USERNAME
+              Value: !Ref DBUsername
+            - Name: SPRING_DATASOURCE_PASSWORD
+              Value: !Ref DBPassword
+            - Name: AWS_REGION
+              Value: !Ref AWS::Region
+            - Name: SQS_QUEUE_URL
+              Value: !Ref BookingQueueUrl
+            - Name: SNS_TOPIC_ARN
+              Value: !Ref NotificationTopicArn
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref BookingProcessorLogGroupName
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: booking-processor
+          HealthCheck:
+            Command:
+              - CMD-SHELL
+              - 'curl -f http://localhost:8080/actuator/health || exit 1'
+            Interval: 30
+            Timeout: 5
+            Retries: 3
+            StartPeriod: 60
+
+  BookingProcessorService:
+    Type: AWS::ECS::Service
+    DependsOn: BookingProcessorTaskDefinition
+    Properties:
+      ServiceName: !Sub '${Environment}-booking-processor'
+      Cluster: !Ref ECSClusterName
+      TaskDefinition: !Ref BookingProcessorTaskDefinition
+      DesiredCount: 1
+      LaunchType: FARGATE
+      NetworkConfiguration:
+        AwsvpcConfiguration:
+          AssignPublicIp: DISABLED
+          SecurityGroups:
+            - !Ref ECSSecurityGroupId
+          Subnets:
+            - !Ref PrivateSubnet1Id
+            - !Ref PrivateSubnet2Id
+      HealthCheckGracePeriodSeconds: 60
+      DeploymentConfiguration:
+        MaximumPercent: 200
+        MinimumHealthyPercent: 50
+
+Conditions:
+  HasImageUri: !Not [!Equals [!Ref ImageUri, '']]
+
+Outputs:
+  BookingProcessorServiceName:
+    Description: Booking Processor ECS Service Name
+    Value: !Ref BookingProcessorService
+    Export:
+      Name: !Sub '${Environment}-booking-processor-name'
+
